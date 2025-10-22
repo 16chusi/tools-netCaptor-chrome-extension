@@ -1,0 +1,57 @@
+<!DOCTYPE html>
+<html>
+<head>
+  <title>WebSocket Test</title>
+</head>
+<body>
+  <h1>WebSocket 连接测试</h1>
+  <input type="number" id="port" placeholder="端口" value="14556" />
+  <button onclick="connect()">连接</button>
+  <button onclick="disconnect()">断开</button>
+  <div id="status">未连接</div>
+  <div id="log"></div>
+  
+  <script>
+    let ws = null;
+    
+    function log(msg) {
+      const div = document.getElementById('log');
+      div.innerHTML += '<div>' + new Date().toLocaleTimeString() + ': ' + msg + '</div>';
+    }
+    
+    function connect() {
+      const port = document.getElementById('port').value;
+      const url = `ws://localhost:${port}/ws`;
+      log('连接到: ' + url);
+      
+      ws = new WebSocket(url);
+      
+      ws.onopen = () => {
+        document.getElementById('status').textContent = '已连接';
+        log('✓ 连接成功');
+      };
+      
+      ws.onerror = (e) => {
+        document.getElementById('status').textContent = '错误';
+        log('✗ 连接错误: ' + e);
+      };
+      
+      ws.onclose = () => {
+        document.getElementById('status').textContent = '已断开';
+        log('连接关闭');
+      };
+      
+      ws.onmessage = (e) => {
+        log('收到消息: ' + e.data);
+      };
+    }
+    
+    function disconnect() {
+      if (ws) {
+        ws.close();
+        ws = null;
+      }
+    }
+  </script>
+</body>
+</html>

@@ -1,0 +1,105 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>NetCaptor Assistant</title>
+  <style>
+    * { margin: 0; padding: 0; box-sizing: border-box; }
+    body {
+      width: 320px;
+      padding: 16px;
+      font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+      font-size: 14px;
+      color: #333;
+    }
+    .header {
+      margin-bottom: 16px;
+      padding-bottom: 12px;
+      border-bottom: 1px solid #e0e0e0;
+    }
+    .header h1 {
+      font-size: 18px;
+      font-weight: 600;
+      color: #1a73e8;
+    }
+    .status {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      margin-top: 8px;
+      font-size: 13px;
+    }
+    .status-dot {
+      width: 8px;
+      height: 8px;
+      border-radius: 50%;
+      background: #ccc;
+    }
+    .status-dot.connected { background: #34a853; }
+    .section { margin-bottom: 16px; }
+    .section-title {
+      font-size: 13px;
+      font-weight: 600;
+      color: #666;
+      margin-bottom: 8px;
+    }
+    .btn {
+      width: 100%;
+      padding: 10px 16px;
+      border: none;
+      border-radius: 6px;
+      font-size: 14px;
+      font-weight: 500;
+      cursor: pointer;
+      transition: all 0.2s;
+    }
+    .btn-primary {
+      background: #1a73e8;
+      color: white;
+    }
+    .btn-primary:hover { background: #1557b0; }
+    .info {
+      padding: 12px;
+      background: #f8f9fa;
+      border-radius: 6px;
+      font-size: 12px;
+      color: #666;
+    }
+  </style>
+</head>
+<body>
+  <div class="header">
+    <h1>NetCaptor Assistant</h1>
+    <div class="status">
+      <span class="status-dot" id="statusDot"></span>
+      <span id="statusText">未连接</span>
+    </div>
+  </div>
+  
+  <div class="section">
+    <div class="section-title">连接设置</div>
+    <div style="display: flex; gap: 8px; margin-bottom: 8px;">
+      <input type="number" id="portInput" placeholder="WebSocket 端口" 
+             style="flex: 1; padding: 8px; border: 1px solid #ddd; border-radius: 4px;" />
+      <button class="btn btn-primary" id="connectBtn" style="width: auto; padding: 8px 16px;">连接</button>
+    </div>
+    <div style="font-size: 11px; color: #999;">请在 NetCaptor 应用设置中查看 WebSocket 端口</div>
+  </div>
+  
+  <div class="section">
+    <div class="section-title">元素选择</div>
+    <button class="btn btn-primary" id="selectElementBtn">选择页面元素</button>
+  </div>
+  
+  <div class="section">
+    <div class="section-title">页面信息</div>
+    <div class="info">
+      <div><strong>URL:</strong> <span id="pageUrl">-</span></div>
+      <div><strong>标题:</strong> <span id="pageTitle">-</span></div>
+    </div>
+  </div>
+  
+  <script src="popup.js"></script>
+</body>
+</html>
