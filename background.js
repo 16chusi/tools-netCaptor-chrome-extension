@@ -79,7 +79,10 @@ function handleWailsMessage(message) {
       executeAction(message.data, 'input_text');
       break;
     case 'navigate':
-      chrome.tabs.create({ url: message.data.url });
+      executeNavigate(message.data);
+      break;
+    case 'wait':
+      executeWait(message.data);
       break;
   }
 }
@@ -88,10 +91,41 @@ async function executeAction(data, action) {
   try {
     const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
     await chrome.tabs.sendMessage(tab.id, { action, ...data });
-    sendToWailsApp({ type: 'action_result', action, success: true });
+    sendToWailsApp({ type: 'action_result', data: { action, success: true } });
   } catch (error) {
-    sendToWailsApp({ type: 'action_result', action, success: false, error: error.message });
+    sendToWailsApp({ type: 'action_result', data: { action, success: false, error: error.message } });
   }
+}
+
+async function executeNavigate(data) {
+  try {
+    console.log('[NetCaptor] 执行导航:', data.url);
+    const tab = await chrome.tabs.create({ url: data.url, active: true });
+    
+    // 等待页面加载完成
+    chrome.tabs.onUpdated.addListener(function listener(tabId, info) {
+      if (tabId === tab.id && info.status === 'complete') {
+        chrome.tabs.onUpdated.removeListener(listener);
+        console.log('[NetCaptor] 导航完成:', data.url);
+        sendToWailsApp({ type: 'action_result', data: { action: 'navigate', success: true } });
+      }
+    });
+    
+    // 超时保护
+    setTimeout(() => {
+      sendToWailsApp({ type: 'action_result', data: { action: 'navigate', success: true } });
+    }, 10000);
+  } catch (error) {
+    console.error('[NetCaptor] 导航失败:', error);
+    sendToWailsApp({ type: 'action_result', data: { action: 'navigate', success: false, error: error.message } });
+  }
+}
+
+function executeWait(data) {
+  const duration = data.duration || 1000;
+  setTimeout(() => {
+    sendToWailsApp({ type: 'action_result', data: { action: 'wait', success: true } });
+  }, duration);
 }
 
 chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
