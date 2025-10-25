@@ -78,11 +78,17 @@ function handleWailsMessage(message) {
     case 'input_text':
       executeAction(message.data, 'input_text');
       break;
+    case 'extract_data':
+      executeExtractData(message.data);
+      break;
     case 'navigate':
       executeNavigate(message.data);
       break;
     case 'wait':
       executeWait(message.data);
+      break;
+    case 'scroll_page':
+      executeAction(message.data, 'scroll_page');
       break;
   }
 }
@@ -102,19 +108,30 @@ async function executeNavigate(data) {
     console.log('[NetCaptor] 执行导航:', data.url);
     const tab = await chrome.tabs.create({ url: data.url, active: true });
     
-    // 等待页面加载完成
+    let responded = false;
+    
+    // 等待页面加载完成并注入 content script
     chrome.tabs.onUpdated.addListener(function listener(tabId, info) {
-      if (tabId === tab.id && info.status === 'complete') {
+      if (tabId === tab.id && info.status === 'complete' && !responded) {
         chrome.tabs.onUpdated.removeListener(listener);
-        console.log('[NetCaptor] 导航完成:', data.url);
-        sendToWailsApp({ type: 'action_result', data: { action: 'navigate', success: true } });
+        console.log('[NetCaptor] 导航完成，等待 content script 加载...');
+        
+        // 等待一下确保 content script 已加载
+        setTimeout(() => {
+          responded = true;
+          console.log('[NetCaptor] 导航完成:', data.url);
+          sendToWailsApp({ type: 'action_result', data: { action: 'navigate', success: true } });
+        }, 500);
       }
     });
     
     // 超时保护
     setTimeout(() => {
-      sendToWailsApp({ type: 'action_result', data: { action: 'navigate', success: true } });
-    }, 10000);
+      if (!responded) {
+        responded = true;
+        sendToWailsApp({ type: 'action_result', data: { action: 'navigate', success: true } });
+      }
+    }, 15000);
   } catch (error) {
     console.error('[NetCaptor] 导航失败:', error);
     sendToWailsApp({ type: 'action_result', data: { action: 'navigate', success: false, error: error.message } });
@@ -126,6 +143,52 @@ function executeWait(data) {
   setTimeout(() => {
     sendToWailsApp({ type: 'action_result', data: { action: 'wait', success: true } });
   }, duration);
+}
+
+async function executeExtractData(data) {
+  const maxRetries = 3;
+  let lastError;
+  
+  for (let i = 0; i < maxRetries; i++) {
+    try {
+      console.log(`[NetCaptor] 执行数据提取 (第 ${i + 1} 次尝试):`, data);
+      const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
+      
+      // 等待一下确保 content script 已加载
+      if (i > 0) {
+        await new Promise(resolve => setTimeout(resolve, 1000));
+      }
+      
+      const response = await chrome.tabs.sendMessage(tab.id, { action: 'extract_data', ...data });
+      console.log('[NetCaptor] 提取响应:', response);
+      sendToWailsApp({ 
+        type: 'action_result', 
+        data: { 
+          action: 'extract', 
+          success: response.success, 
+          value: response.value 
+        } 
+      });
+      return;
+    } catch (error) {
+      console.error(`[NetCaptor] 提取失败 (第 ${i + 1} 次):`, error.message);
+      lastError = error;
+      if (i < maxRetries - 1) {
+        console.log('[NetCaptor] 将重试...');
+      }
+    }
+  }
+  
+  // 所有重试失败
+  console.error('[NetCaptor] 所有重试失败');
+  sendToWailsApp({ 
+    type: 'action_result', 
+    data: { 
+      action: 'extract', 
+      success: false, 
+      error: lastError.message 
+    } 
+  });
 }
 
 chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
@@ -147,6 +210,16 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
       .catch((error) => {
         sendResponse({ success: false, error: error.message });
       });
+    return true;
+  } else if (message.type === 'disconnect') {
+    if (wsConnection) {
+      try {
+        wsConnection.close();
+      } catch (e) {}
+      wsConnection = null;
+    }
+    isConnected = false;
+    sendResponse({ success: true });
     return true;
   } else if (message.type === 'get_status') {
     sendResponse({ connected: isConnected, wsPort });

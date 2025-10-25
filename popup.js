@@ -25,13 +25,10 @@ async function init() {
       return;
     }
     
-    // 保存端口
     await chrome.storage.local.set({ wsPort: port });
     
-    // 发起连接
     try {
-      const response = await chrome.runtime.sendMessage({ type: 'connect', port });
-      // 等待一下让连接建立
+      await chrome.runtime.sendMessage({ type: 'connect', port });
       await new Promise(resolve => setTimeout(resolve, 500));
       await updateStatus();
       
@@ -43,6 +40,17 @@ async function init() {
       }
     } catch (e) {
       alert('连接失败: ' + e.message);
+    }
+  });
+  
+  // 断开按钮
+  document.getElementById('disconnectBtn').addEventListener('click', async () => {
+    try {
+      await chrome.runtime.sendMessage({ type: 'disconnect' });
+      await updateStatus();
+      alert('已断开连接');
+    } catch (e) {
+      alert('断开失败: ' + e.message);
     }
   });
   
@@ -65,13 +73,19 @@ async function updateStatus() {
   const response = await chrome.runtime.sendMessage({ type: 'get_status' });
   const statusDot = document.getElementById('statusDot');
   const statusText = document.getElementById('statusText');
+  const connectBtn = document.getElementById('connectBtn');
+  const disconnectBtn = document.getElementById('disconnectBtn');
   
   if (response.connected) {
     statusDot.classList.add('connected');
     statusText.textContent = `已连接 (${response.wsPort})`;
+    connectBtn.style.display = 'none';
+    disconnectBtn.style.display = 'block';
   } else {
     statusDot.classList.remove('connected');
     statusText.textContent = '未连接';
+    connectBtn.style.display = 'block';
+    disconnectBtn.style.display = 'none';
   }
 }
 
