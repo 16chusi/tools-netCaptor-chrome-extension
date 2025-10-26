@@ -8,10 +8,13 @@ async function init() {
   document.getElementById('pageUrl').textContent = tab.url || '-';
   document.getElementById('pageTitle').textContent = tab.title || '-';
   
-  // 加载保存的端口
-  const stored = await chrome.storage.local.get(['wsPort']);
+  // 加载保存的端口和设备模式
+  const stored = await chrome.storage.local.get(['wsPort', 'deviceMode']);
   if (stored.wsPort) {
     document.getElementById('portInput').value = stored.wsPort;
+  }
+  if (stored.deviceMode) {
+    document.getElementById('deviceMode').value = stored.deviceMode;
   }
   
   // 更新状态
@@ -65,6 +68,30 @@ async function init() {
     } catch (error) {
       console.error('启动选择模式失败:', error);
       alert('启动选择模式失败,请刷新页面后重试');
+    }
+  });
+  
+  // 设备模式切换
+  document.getElementById('deviceMode').addEventListener('change', async (e) => {
+    const mode = e.target.value;
+    await chrome.storage.local.set({ deviceMode: mode });
+    await chrome.runtime.sendMessage({ type: 'set_device_mode', mode });
+    alert('设备模式已切换为: ' + (mode === 'mobile' ? '移动端' : 'PC端') + '\n请刷新页面使设置生效');
+  });
+  
+  // 测试 User-Agent
+  document.getElementById('testUABtn').addEventListener('click', async () => {
+    try {
+      const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
+      const result = await chrome.scripting.executeScript({
+        target: { tabId: tab.id },
+        func: () => navigator.userAgent
+      });
+      const ua = result[0].result;
+      const isMobile = ua.includes('iPhone') || ua.includes('Android') || ua.includes('Mobile');
+      alert('当前 User-Agent:\n\n' + ua + '\n\n设备类型: ' + (isMobile ? '📱 移动端' : '🖥️ PC端'));
+    } catch (e) {
+      alert('获取 User-Agent 失败: ' + e.message);
     }
   });
 }

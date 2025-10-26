@@ -8,7 +8,12 @@
     "tabs",
     "scripting",
     "webRequest",
-    "webNavigation"
+    "webNavigation",
+    "declarativeNetRequest",
+    "declarativeNetRequestWithHostAccess",
+    "declarativeNetRequestFeedback",
+    "downloads",
+    "debugger"
   ],
   "host_permissions": [
     "<all_urls>"

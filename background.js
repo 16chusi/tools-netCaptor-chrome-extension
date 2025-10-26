@@ -2,6 +2,28 @@
 let wsConnection = null;
 let isConnected = false;
 let wsPort = null;
+let interceptRules = new Map(); // 存储拦截规则: ruleId -> {urlPattern, action, ...}
+let nextRuleId = 1;
+let deviceMode = 'desktop'; // 'desktop' or 'mobile'
+let currentDebuggerTabId = null;
+
+// 设备配置
+const DEVICE_CONFIGS = {
+  desktop: {
+    userAgent: 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36',
+    width: 1920,
+    height: 1080,
+    deviceScaleFactor: 1,
+    mobile: false
+  },
+  mobile: {
+    userAgent: 'Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Mobile/15E148 Safari/604.1',
+    width: 375,
+    height: 812,
+    deviceScaleFactor: 3,
+    mobile: true
+  }
+};
 
 async function connectToWailsApp(port) {
   // 关闭旧连接
@@ -90,6 +112,12 @@ function handleWailsMessage(message) {
     case 'scroll_page':
       executeAction(message.data, 'scroll_page');
       break;
+    case 'setup_intercept':
+      executeSetupIntercept(message.data);
+      break;
+    case 'remove_intercept':
+      executeRemoveIntercept(message.data);
+      break;
   }
 }
 
@@ -105,8 +133,27 @@ async function executeAction(data, action) {
 
 async function executeNavigate(data) {
   try {
-    console.log('[NetCaptor] 执行导航:', data.url);
-    const tab = await chrome.tabs.create({ url: data.url, active: true });
+    console.log('[NetCaptor] 执行导航:', data.url, '打开方式:', data.openMode, '设备模式:', deviceMode);
+    
+    const openMode = data.openMode || 'current';
+    let tab;
+    
+    if (openMode === 'new') {
+      tab = await chrome.tabs.create({ url: 'about:blank', active: true });
+    } else {
+      const [currentTab] = await chrome.tabs.query({ active: true, currentWindow: true });
+      if (currentTab) {
+        tab = currentTab;
+      } else {
+        tab = await chrome.tabs.create({ url: 'about:blank', active: true });
+      }
+    }
+    
+    // 应用设备模拟
+    await applyDeviceEmulation(tab.id);
+    
+    // 导航到目标URL
+    await chrome.tabs.update(tab.id, { url: data.url });
     
     let responded = false;
     
@@ -191,6 +238,41 @@ async function executeExtractData(data) {
   });
 }
 
+// 应用设备模拟
+async function applyDeviceEmulation(tabId) {
+  const config = DEVICE_CONFIGS[deviceMode];
+  
+  try {
+    // 如果之前有调试会话，先分离
+    if (currentDebuggerTabId && currentDebuggerTabId !== tabId) {
+      try {
+        await chrome.debugger.detach({ tabId: currentDebuggerTabId });
+      } catch (e) {}
+    }
+    
+    // 附加调试器
+    await chrome.debugger.attach({ tabId }, '1.3');
+    currentDebuggerTabId = tabId;
+    
+    // 设置设备模拟
+    await chrome.debugger.sendCommand({ tabId }, 'Emulation.setDeviceMetricsOverride', {
+      width: config.width,
+      height: config.height,
+      deviceScaleFactor: config.deviceScaleFactor,
+      mobile: config.mobile
+    });
+    
+    // 设置 User-Agent
+    await chrome.debugger.sendCommand({ tabId }, 'Network.setUserAgentOverride', {
+      userAgent: config.userAgent
+    });
+    
+    console.log('[NetCaptor] 设备模拟已应用:', deviceMode, config);
+  } catch (err) {
+    console.error('[NetCaptor] 应用设备模拟失败:', err);
+  }
+}
+
 chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   if (message.type === 'element_clicked') {
     sendToWailsApp({
@@ -202,6 +284,10 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
         tabId: sender.tab.id
       }
     });
+  } else if (message.type === 'set_device_mode') {
+    deviceMode = message.mode;
+    sendResponse({ success: true });
+    return true;
   } else if (message.type === 'connect') {
     connectToWailsApp(message.port)
       .then(() => {
@@ -231,16 +317,174 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
 
 chrome.runtime.onInstalled.addListener(async () => {
   console.log('[NetCaptor] 插件已安装');
-  const stored = await chrome.storage.local.get(['wsPort']);
+  const stored = await chrome.storage.local.get(['wsPort', 'deviceMode']);
   if (stored.wsPort) {
     connectToWailsApp(stored.wsPort);
   }
+  if (stored.deviceMode) {
+    deviceMode = stored.deviceMode;
+  }
 });
+
+// 监听调试器分离事件
+chrome.debugger.onDetach.addListener((source, reason) => {
+  if (source.tabId === currentDebuggerTabId) {
+    console.log('[NetCaptor] 调试器已分离:', reason);
+    currentDebuggerTabId = null;
+  }
+});
+
+// 设置请求拦截
+async function executeSetupIntercept(data) {
+  try {
+    const ruleId = nextRuleId++;
+    const { urlPattern, action, mockResponse, redirectUrl, statusCode, saveDirectory } = data;
+    
+    console.log('[NetCaptor] 设置拦截规则:', { ruleId, urlPattern, action });
+    
+    // 保存规则信息
+    interceptRules.set(ruleId, { urlPattern, action, mockResponse, redirectUrl, statusCode, saveDirectory });
+    
+    let rule;
+    if (action === 'block') {
+      // 阻断请求
+      rule = {
+        id: ruleId,
+        priority: 1,
+        action: { type: 'block' },
+        condition: {
+          urlFilter: urlPattern,
+          resourceTypes: ['xmlhttprequest', 'main_frame', 'sub_frame']
+        }
+      };
+    } else if (action === 'redirect' && redirectUrl) {
+      // 重定向
+      rule = {
+        id: ruleId,
+        priority: 1,
+        action: { type: 'redirect', redirect: { url: redirectUrl } },
+        condition: {
+          urlFilter: urlPattern,
+          resourceTypes: ['xmlhttprequest', 'main_frame', 'sub_frame']
+        }
+      };
+    } else if (action === 'mock' && mockResponse) {
+      // Mock响应 - 使用data URL
+      const dataUrl = `data:application/json;charset=utf-8,${encodeURIComponent(mockResponse)}`;
+      rule = {
+        id: ruleId,
+        priority: 1,
+        action: { type: 'redirect', redirect: { url: dataUrl } },
+        condition: {
+          urlFilter: urlPattern,
+          resourceTypes: ['xmlhttprequest']
+        }
+      };
+    } else if (action === 'download' && saveDirectory) {
+      // 下载 - 使用webRequest监听
+      setupDownloadIntercept(ruleId, urlPattern, saveDirectory);
+    }
+    
+    if (rule) {
+      await chrome.declarativeNetRequest.updateDynamicRules({
+        addRules: [rule]
+      });
+      console.log('[NetCaptor] 拦截规则已设置:', ruleId);
+    }
+    
+    sendToWailsApp({ 
+      type: 'action_result', 
+      data: { action: 'setup_intercept', success: true, ruleId } 
+    });
+  } catch (error) {
+    console.error('[NetCaptor] 设置拦截失败:', error);
+    sendToWailsApp({ 
+      type: 'action_result', 
+      data: { action: 'setup_intercept', success: false, error: error.message } 
+    });
+  }
+}
+
+// 设置下载拦截
+function setupDownloadIntercept(ruleId, urlPattern, saveDirectory) {
+  const listener = (details) => {
+    const url = details.url;
+    // 简单的通配符匹配
+    const pattern = urlPattern.replace(/\*/g, '.*');
+    const regex = new RegExp(pattern);
+    
+    if (regex.test(url)) {
+      console.log('[NetCaptor] 拦截到下载请求:', url);
+      
+      // 提取文件名
+      let filename = url.split('/').pop().split('?')[0] || 'download';
+      
+      // 使用Chrome下载 API
+      chrome.downloads.download({
+        url: url,
+        filename: filename,
+        saveAs: false
+      }, (downloadId) => {
+        if (chrome.runtime.lastError) {
+          console.error('[NetCaptor] 下载失败:', chrome.runtime.lastError);
+        } else {
+          console.log('[NetCaptor] 下载开始:', downloadId, filename);
+        }
+      });
+    }
+  };
+  
+  // 保存listener以便后续移除
+  interceptRules.get(ruleId).listener = listener;
+  
+  chrome.webRequest.onBeforeRequest.addListener(
+    listener,
+    { urls: ['<all_urls>'] },
+    ['blocking']
+  );
+}
+
+// 移除请求拦截
+async function executeRemoveIntercept(data) {
+  try {
+    const { ruleId } = data;
+    console.log('[NetCaptor] 移除拦截规则:', ruleId);
+    
+    if (interceptRules.has(ruleId)) {
+      const rule = interceptRules.get(ruleId);
+      
+      // 如果有webRequest listener，移除它
+      if (rule.listener) {
+        chrome.webRequest.onBeforeRequest.removeListener(rule.listener);
+      }
+      
+      await chrome.declarativeNetRequest.updateDynamicRules({
+        removeRuleIds: [ruleId]
+      });
+      interceptRules.delete(ruleId);
+      console.log('[NetCaptor] 拦截规则已移除:', ruleId);
+    }
+    
+    sendToWailsApp({ 
+      type: 'action_result', 
+      data: { action: 'remove_intercept', success: true } 
+    });
+  } catch (error) {
+    console.error('[NetCaptor] 移除拦截失败:', error);
+    sendToWailsApp({ 
+      type: 'action_result', 
+      data: { action: 'remove_intercept', success: false, error: error.message } 
+    });
+  }
+}
 
 // 启动时尝试连接
 (async () => {
-  const stored = await chrome.storage.local.get(['wsPort']);
+  const stored = await chrome.storage.local.get(['wsPort', 'deviceMode']);
   if (stored.wsPort) {
     connectToWailsApp(stored.wsPort);
+  }
+  if (stored.deviceMode) {
+    deviceMode = stored.deviceMode;
   }
 })();
