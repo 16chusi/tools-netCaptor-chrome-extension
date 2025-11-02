@@ -36,9 +36,7 @@ async function init() {
       await updateStatus();
       
       const status = await chrome.runtime.sendMessage({ type: 'get_status' });
-      if (status.connected) {
-        alert('连接成功!');
-      } else {
+      if (!status.connected) {
         alert('连接失败,请检查端口是否正确');
       }
     } catch (e) {
