@@ -124,7 +124,7 @@ function handleWailsMessage(message) {
 async function executeAction(data, action) {
   try {
     const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
-    await chrome.tabs.sendMessage(tab.id, { action, ...data });
+    const response = await chrome.tabs.sendMessage(tab.id, { action, ...data });
     sendToWailsApp({ type: 'action_result', data: { action, success: true } });
   } catch (error) {
     sendToWailsApp({ type: 'action_result', data: { action, success: false, error: error.message } });
@@ -167,7 +167,14 @@ async function executeNavigate(data) {
         setTimeout(() => {
           responded = true;
           console.log('[NetCaptor] 导航完成:', data.url);
-          sendToWailsApp({ type: 'action_result', data: { action: 'navigate', success: true } });
+          sendToWailsApp({ 
+            type: 'action_result', 
+            data: { 
+              action: 'navigate', 
+              success: true,
+              requestId: data.requestId // 传递请求ID
+            } 
+          });
         }, 500);
       }
     });
@@ -176,19 +183,41 @@ async function executeNavigate(data) {
     setTimeout(() => {
       if (!responded) {
         responded = true;
-        sendToWailsApp({ type: 'action_result', data: { action: 'navigate', success: true } });
+        sendToWailsApp({ 
+          type: 'action_result', 
+          data: { 
+            action: 'navigate', 
+            success: true,
+            requestId: data.requestId // 传递请求ID
+          } 
+        });
       }
     }, 15000);
   } catch (error) {
     console.error('[NetCaptor] 导航失败:', error);
-    sendToWailsApp({ type: 'action_result', data: { action: 'navigate', success: false, error: error.message } });
+    sendToWailsApp({ 
+      type: 'action_result', 
+      data: { 
+        action: 'navigate', 
+        success: false, 
+        error: error.message,
+        requestId: data.requestId // 传递请求ID
+      } 
+    });
   }
 }
 
 function executeWait(data) {
   const duration = data.duration || 1000;
   setTimeout(() => {
-    sendToWailsApp({ type: 'action_result', data: { action: 'wait', success: true } });
+    sendToWailsApp({ 
+      type: 'action_result', 
+      data: { 
+        action: 'wait', 
+        success: true,
+        requestId: data.requestId // 传递请求ID
+      } 
+    });
   }, duration);
 }
 
@@ -208,15 +237,23 @@ async function executeExtractData(data) {
       
       const response = await chrome.tabs.sendMessage(tab.id, { action: 'extract_data', ...data });
       console.log('[NetCaptor] 提取响应:', response);
-      sendToWailsApp({ 
-        type: 'action_result', 
-        data: { 
-          action: 'extract', 
-          success: response.success, 
-          value: response.value 
-        } 
-      });
-      return;
+      
+      // 只添加必要的 undefined 检查
+      if (response) {
+        console.log('[NetCaptor] 数据提取响应详情:', response);
+        sendToWailsApp({ 
+          type: 'action_result', 
+          data: { 
+            action: 'extract', 
+            success: response.success, 
+            value: response.value,
+            error: response.error || (response.success ? null : '数据提取失败，可能是选择器未找到元素')
+          } 
+        });
+        return;
+      } else {
+        throw new Error('Content script 没有响应');
+      }
     } catch (error) {
       console.error(`[NetCaptor] 提取失败 (第 ${i + 1} 次):`, error.message);
       lastError = error;
@@ -233,7 +270,7 @@ async function executeExtractData(data) {
     data: { 
       action: 'extract', 
       success: false, 
-      error: lastError.message 
+      error: lastError ? lastError.message : '数据提取失败'
     } 
   });
 }
