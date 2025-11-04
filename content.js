@@ -252,68 +252,182 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
       console.log('[NetCaptor] attribute:', message.attribute);
       console.log('[NetCaptor] 当前 URL:', window.location.href);
       console.log('[NetCaptor] 页面标题:', document.title);
+      console.log('[NetCaptor] 页面加载状态:', document.readyState);
       
-      let elements;
-      if (message.selectorType === 'xpath') {
-        const result = document.evaluate(message.selector, document, null, XPathResult.ORDERED_NODE_SNAPSHOT_TYPE, null);
-        elements = [];
-        for (let i = 0; i < result.snapshotLength; i++) {
-          elements.push(result.snapshotItem(i));
-        }
-      } else {
-        elements = Array.from(document.querySelectorAll(message.selector));
-      }
-      
-      console.log('[NetCaptor] 找到元素数量:', elements.length);
-      
-      if (elements.length > 0) {
-        console.log('[NetCaptor] 第一个元素:', elements[0]);
-        console.log('[NetCaptor] 第一个元素 HTML:', elements[0].outerHTML.substring(0, 200));
+      // 获取全局等待模式设置
+      chrome.storage.local.get(['waitMode'], (result) => {
+        const waitMode = result.waitMode || 'standard';
+        console.log('[NetCaptor] 使用等待模式:', waitMode);
         
-        const values = elements.map((el, idx) => {
-          let value;
-          const tagName = el.tagName.toLowerCase();
-          
-          // 智能属性检测
-          if (message.attribute === 'href') {
-            // 如果是 img/video/audio 元素，优先使用 src
-            if (['img', 'video', 'audio', 'source'].includes(tagName)) {
-              value = el.src || el.getAttribute('src');
-              console.log(`[NetCaptor] 元素[${idx}] 自动使用 src (元素类型: ${tagName}):`, value);
+        // 等待页面和异步请求完成
+        const waitForPageComplete = () => {
+          return new Promise((resolve) => {
+            if (waitMode === 'none') {
+              console.log('[NetCaptor] 无需等待模式，立即执行');
+              resolve();
+            } else if (waitMode === 'complete') {
+              console.log('[NetCaptor] 完整等待模式，监控异步请求...');
+              
+              let pendingRequests = 0;
+              let lastActivity = Date.now();
+              
+              // 监控 fetch 请求
+              const originalFetch = window.fetch;
+              window.fetch = function(...args) {
+                pendingRequests++;
+                console.log('[NetCaptor] 检测到 fetch 请求，待完成请求数:', pendingRequests);
+                return originalFetch.apply(this, args).finally(() => {
+                  pendingRequests--;
+                  lastActivity = Date.now();
+                  console.log('[NetCaptor] fetch 请求完成，剩余请求数:', pendingRequests);
+                });
+              };
+              
+              // 监控 XMLHttpRequest
+              const originalOpen = XMLHttpRequest.prototype.open;
+              const originalSend = XMLHttpRequest.prototype.send;
+              
+              XMLHttpRequest.prototype.open = function(...args) {
+                this._netcaptor_tracked = true;
+                return originalOpen.apply(this, args);
+              };
+              
+              XMLHttpRequest.prototype.send = function(...args) {
+                if (this._netcaptor_tracked) {
+                  pendingRequests++;
+                  console.log('[NetCaptor] 检测到 XHR 请求，待完成请求数:', pendingRequests);
+                  
+                  const onComplete = () => {
+                    pendingRequests--;
+                    lastActivity = Date.now();
+                    console.log('[NetCaptor] XHR 请求完成，剩余请求数:', pendingRequests);
+                  };
+                  
+                  this.addEventListener('load', onComplete);
+                  this.addEventListener('error', onComplete);
+                  this.addEventListener('abort', onComplete);
+                }
+                return originalSend.apply(this, args);
+              };
+              
+              // 检查是否所有请求都完成
+              const checkComplete = () => {
+                const now = Date.now();
+                const timeSinceLastActivity = now - lastActivity;
+                
+                console.log('[NetCaptor] 检查状态 - 待完成请求:', pendingRequests, '距离最后活动:', timeSinceLastActivity + 'ms');
+                
+                if (pendingRequests === 0 && timeSinceLastActivity > 1000) {
+                  console.log('[NetCaptor] ✓ 所有异步请求已完成，页面稳定');
+                  // 恢复原始方法
+                  window.fetch = originalFetch;
+                  XMLHttpRequest.prototype.open = originalOpen;
+                  XMLHttpRequest.prototype.send = originalSend;
+                  resolve();
+                } else {
+                  setTimeout(checkComplete, 500);
+                }
+              };
+              
+              // 初始等待
+              setTimeout(checkComplete, 1000);
             } else {
-              value = el.href || el.getAttribute('href');
-              console.log(`[NetCaptor] 元素[${idx}] 使用 href:`, value);
+              console.log('[NetCaptor] 标准等待模式，检测DOM稳定性');
+              // 标准的内容稳定性检测
+              let lastContent = document.body.innerHTML;
+              let stableCount = 0;
+              
+              const checkStability = () => {
+                const currentContent = document.body.innerHTML;
+                if (currentContent === lastContent) {
+                  stableCount++;
+                  if (stableCount >= 3) {
+                    resolve();
+                    return;
+                  }
+                } else {
+                  stableCount = 0;
+                  lastContent = currentContent;
+                }
+                setTimeout(checkStability, 500);
+              };
+              
+              setTimeout(checkStability, 1000);
+            }
+          });
+        };
+        
+        waitForPageComplete().then(() => {
+          console.log('[NetCaptor] 页面准备完毕，开始查找元素...');
+          
+          let elements;
+          if (message.selectorType === 'xpath') {
+            const result = document.evaluate(message.selector, document, null, XPathResult.ORDERED_NODE_SNAPSHOT_TYPE, null);
+            elements = [];
+            for (let i = 0; i < result.snapshotLength; i++) {
+              elements.push(result.snapshotItem(i));
             }
           } else {
-            switch (message.attribute) {
-              case 'text':
-                value = el.innerText || el.textContent;
-                break;
-              case 'src':
-                value = el.src || el.getAttribute('src');
-                break;
-              case 'value':
-                value = el.value;
-                break;
-              default:
-                value = el.getAttribute(message.attribute);
-            }
-            console.log(`[NetCaptor] 元素[${idx}] ${message.attribute}:`, value);
+            elements = Array.from(document.querySelectorAll(message.selector));
           }
-          return value;
-        }).filter(v => v);
-        
-        console.log('[NetCaptor] 过滤后的值:', values);
-        const result = values.length === 1 ? values[0] : values;
-        console.log('[NetCaptor] 最终返回:', result);
-        sendResponse({ success: true, value: result });
-      } else {
-        console.log('[NetCaptor] ❌ 未找到匹配的元素');
-        console.log('[NetCaptor] 尝试查找类似元素...');
-        console.log('[NetCaptor] div.article-item 数量:', document.querySelectorAll('div.article-item').length);
-        console.log('[NetCaptor] .img-cover 数量:', document.querySelectorAll('.img-cover').length);
-        sendResponse({ success: false, error: '元素未找到' });
-      }
+          
+          console.log('[NetCaptor] 找到元素数量:', elements.length);
+          
+          if (elements.length > 0) {
+            console.log('[NetCaptor] 第一个元素:', elements[0]);
+            console.log('[NetCaptor] 第一个元素 HTML:', elements[0].outerHTML);
+            console.log('[NetCaptor] 第一个元素 textContent:', elements[0].textContent);
+            console.log('[NetCaptor] 第一个元素 innerText:', elements[0].innerText);
+            
+            const values = elements.map((el, idx) => {
+              let value;
+              const tagName = el.tagName.toLowerCase();
+              
+              // 智能属性检测
+              if (message.attribute === 'href') {
+                // 如果是 img/video/audio 元素，优先使用 src
+                if (['img', 'video', 'audio', 'source'].includes(tagName)) {
+                  value = el.src || el.getAttribute('src');
+                  console.log(`[NetCaptor] 元素[${idx}] 自动使用 src (元素类型: ${tagName}):`, value);
+                } else {
+                  value = el.href || el.getAttribute('href');
+                  console.log(`[NetCaptor] 元素[${idx}] 使用 href:`, value);
+                }
+              } else {
+                switch (message.attribute) {
+                  case 'text':
+                    value = el.innerText || el.textContent;
+                    break;
+                  case 'src':
+                    value = el.src || el.getAttribute('src');
+                    break;
+                  case 'value':
+                    value = el.value;
+                    break;
+                  default:
+                    value = el.getAttribute(message.attribute);
+                }
+                console.log(`[NetCaptor] 元素[${idx}] ${message.attribute}:`, value);
+              }
+              return value;
+            }).filter(v => v);
+            
+            console.log('[NetCaptor] 过滤后的值:', values);
+            const result = values.length === 1 ? values[0] : values;
+            console.log('[NetCaptor] 最终返回:', result);
+            sendResponse({ success: true, value: result });
+          } else {
+            console.log('[NetCaptor] ❌ 未找到匹配的元素');
+            console.log('[NetCaptor] 尝试查找类似元素...');
+            console.log('[NetCaptor] 所有 li 元素:', document.querySelectorAll('li').length);
+            console.log('[NetCaptor] 所有 .number 元素:', document.querySelectorAll('.number').length);
+            console.log('[NetCaptor] 页面 HTML 片段:', document.body.innerHTML.substring(0, 500));
+            sendResponse({ success: false, error: '元素未找到' });
+          }
+        });
+      });
+      
+      return true; // 异步响应
       break;
   }
   return true;

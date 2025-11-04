@@ -89,6 +89,16 @@
   </div>
   
   <div class="section">
+    <div class="section-title">等待模式设置</div>
+    <select id="waitMode" style="width: 100%; padding: 10px; border: 1px solid #ddd; border-radius: 6px; font-size: 14px; margin-bottom: 8px;">
+      <option value="standard">🔄 标准模式 (DOM稳定)</option>
+      <option value="complete">⏳ 完整等待 (异步请求)</option>
+      <option value="none">⚡ 无需等待 (立即执行)</option>
+    </select>
+    <div style="font-size: 11px; color: #999;">影响所有数据提取和页面操作的等待策略</div>
+  </div>
+  
+  <div class="section">
     <div class="section-title">元素选择</div>
     <button class="btn btn-primary" id="selectElementBtn">选择页面元素</button>
   </div>

@@ -8,13 +8,16 @@ async function init() {
   document.getElementById('pageUrl').textContent = tab.url || '-';
   document.getElementById('pageTitle').textContent = tab.title || '-';
   
-  // 加载保存的端口和设备模式
-  const stored = await chrome.storage.local.get(['wsPort', 'deviceMode']);
+  // 加载保存的端口、设备模式和等待模式
+  const stored = await chrome.storage.local.get(['wsPort', 'deviceMode', 'waitMode']);
   if (stored.wsPort) {
     document.getElementById('portInput').value = stored.wsPort;
   }
   if (stored.deviceMode) {
     document.getElementById('deviceMode').value = stored.deviceMode;
+  }
+  if (stored.waitMode) {
+    document.getElementById('waitMode').value = stored.waitMode;
   }
   
   // 更新状态
@@ -49,9 +52,8 @@ async function init() {
     try {
       await chrome.runtime.sendMessage({ type: 'disconnect' });
       await updateStatus();
-      alert('已断开连接');
     } catch (e) {
-      alert('断开失败: ' + e.message);
+      console.error('断开失败:', e);
     }
   });
   
@@ -69,12 +71,17 @@ async function init() {
     }
   });
   
+  // 等待模式切换
+  document.getElementById('waitMode').addEventListener('change', async (e) => {
+    const mode = e.target.value;
+    await chrome.storage.local.set({ waitMode: mode });
+  });
+  
   // 设备模式切换
   document.getElementById('deviceMode').addEventListener('change', async (e) => {
     const mode = e.target.value;
     await chrome.storage.local.set({ deviceMode: mode });
     await chrome.runtime.sendMessage({ type: 'set_device_mode', mode });
-    alert('设备模式已切换为: ' + (mode === 'mobile' ? '移动端' : 'PC端') + '\n请刷新页面使设置生效');
   });
   
   // 测试 User-Agent
