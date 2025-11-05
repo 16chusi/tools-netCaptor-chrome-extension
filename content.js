@@ -204,6 +204,24 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
       }
       break;
       
+    case 'get_element_bounds':
+      const element = findElement(message.selector, message.selectorType);
+      if (element) {
+        const rect = element.getBoundingClientRect();
+        sendResponse({ 
+          success: true, 
+          bounds: {
+            x: rect.left + window.scrollX,
+            y: rect.top + window.scrollY,
+            width: rect.width,
+            height: rect.height
+          }
+        });
+      } else {
+        sendResponse({ success: false, error: '元素未找到' });
+      }
+      break;
+      
     case 'scroll_page':
       console.log('[NetCaptor] 执行滚动:', message.scrollType);
       const scrollType = message.scrollType || 'bottom';

@@ -112,6 +112,12 @@ function handleWailsMessage(message) {
     case 'scroll_page':
       executeAction(message.data, 'scroll_page');
       break;
+    case 'screenshot':
+      executeScreenshot(message.data);
+      break;
+    case 'get_page_info':
+      executeGetPageInfo(message.data);
+      break;
     case 'setup_intercept':
       executeSetupIntercept(message.data);
       break;
@@ -307,6 +313,117 @@ async function applyDeviceEmulation(tabId) {
     console.log('[NetCaptor] 设备模拟已应用:', deviceMode, config);
   } catch (err) {
     console.error('[NetCaptor] 应用设备模拟失败:', err);
+  }
+}
+
+// 执行截图
+async function executeScreenshot(data) {
+  try {
+    const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
+    
+    // 确保调试器已连接
+    try {
+      await chrome.debugger.attach({ tabId: tab.id }, '1.3');
+    } catch (e) {
+      // 可能已经连接了，忽略错误
+    }
+    
+    let result;
+    
+    if (data.format === 'pdf') {
+      // PDF 打印
+      result = await chrome.debugger.sendCommand({ tabId: tab.id }, 'Page.printToPDF', {
+        landscape: false,
+        displayHeaderFooter: false,
+        printBackground: true,
+        preferCSSPageSize: true
+      });
+    } else {
+      // 截图
+      const captureParams = {
+        format: data.format || 'png',
+        quality: data.format === 'jpeg' ? (data.quality || 80) : undefined,
+        captureBeyondViewport: data.captureType === 'fullpage'
+      };
+      
+      if (data.captureType === 'element' && data.selector) {
+        // 元素截图需要先获取元素位置
+        const elementInfo = await chrome.tabs.sendMessage(tab.id, {
+          action: 'get_element_bounds',
+          selector: data.selector
+        });
+        
+        if (elementInfo && elementInfo.success) {
+          captureParams.clip = {
+            x: elementInfo.bounds.x,
+            y: elementInfo.bounds.y,
+            width: elementInfo.bounds.width,
+            height: elementInfo.bounds.height,
+            scale: 1
+          };
+        }
+      }
+      
+      result = await chrome.debugger.sendCommand({ tabId: tab.id }, 'Page.captureScreenshot', captureParams);
+    }
+    
+    if (result && result.data) {
+      // 将base64数据发送给Go后端保存
+      sendToWailsApp({
+        type: 'screenshot',
+        data: {
+          success: true,
+          imageData: result.data,
+          savePath: data.savePath,
+          format: data.format
+        }
+      });
+    } else {
+      throw new Error('截图失败：未获取到数据');
+    }
+    
+  } catch (error) {
+    console.error('[NetCaptor] 截图失败:', error);
+    sendToWailsApp({
+      type: 'screenshot',
+      data: {
+        success: false,
+        error: error.message
+      }
+    });
+  }
+}
+
+// 获取页面信息
+async function executeGetPageInfo(data) {
+  try {
+    const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
+    
+    let result = {};
+    
+    if (data.info === 'title') {
+      result.title = tab.title || 'unknown_title';
+    } else if (data.info === 'url') {
+      result.url = tab.url || 'unknown_url';
+    }
+    
+    sendToWailsApp({
+      type: 'get_page_info',
+      data: {
+        success: true,
+        ...result
+      }
+    });
+    
+  } catch (error) {
+    console.error('[NetCaptor] 获取页面信息失败:', error);
+    sendToWailsApp({
+      type: 'get_page_info',
+      data: {
+        success: false,
+        error: error.message
+      }
+    });
   }
 }
 
