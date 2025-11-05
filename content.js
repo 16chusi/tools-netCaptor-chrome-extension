@@ -429,6 +429,28 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
       
       return true; // 异步响应
       break;
+      
+    case 'get_page_dom':
+      console.log('[NetCaptor] 获取页面DOM');
+      try {
+        const html = document.documentElement.outerHTML;
+        const url = window.location.href;
+        const title = document.title;
+        
+        sendResponse({ 
+          success: true, 
+          html: html,
+          url: url,
+          title: title
+        });
+      } catch (error) {
+        console.error('[NetCaptor] 获取DOM失败:', error);
+        sendResponse({ 
+          success: false, 
+          error: error.message 
+        });
+      }
+      break;
   }
   return true;
 });
