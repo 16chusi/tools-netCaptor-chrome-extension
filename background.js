@@ -62,6 +62,7 @@ async function connectToWailsApp(port) {
     
     wsConnection.onmessage = (event) => {
       const message = JSON.parse(event.data);
+      console.log('[NetCaptor Background] 📨 收到WebSocket消息:', message.type);
       handleWailsMessage(message);
     };
     
@@ -117,6 +118,9 @@ function handleWailsMessage(message) {
       break;
     case 'get_page_info':
       executeGetPageInfo(message.data);
+      break;
+    case 'get_page_dom':
+      executeGetPageDOM(message.data);
       break;
     case 'setup_intercept':
       executeSetupIntercept(message.data);
@@ -419,6 +423,46 @@ async function executeGetPageInfo(data) {
     console.error('[NetCaptor] 获取页面信息失败:', error);
     sendToWailsApp({
       type: 'get_page_info',
+      data: {
+        success: false,
+        error: error.message
+      }
+    });
+  }
+}
+
+// 获取页面DOM
+async function executeGetPageDOM(data) {
+  console.log('[NetCaptor Background] 🔍 执行获取页面DOM，类型:', data.contentType || 'text');
+  try {
+    const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
+    
+    console.log('[NetCaptor Background] 📤 向content script发送get_page_dom消息...');
+    const response = await chrome.tabs.sendMessage(tab.id, { 
+      action: 'get_page_dom',
+      contentType: data.contentType || 'text'
+    });
+    
+    console.log('[NetCaptor Background] 📨 收到content script响应:', response?.success, '内容大小:', response?.contentSize);
+    
+    sendToWailsApp({
+      type: 'get_page_dom',
+      data: {
+        success: response?.success || false,
+        html: response?.html || '',
+        contentType: response?.contentType || 'text',
+        contentSize: response?.contentSize || 0,
+        url: response?.url || '',
+        title: response?.title || '',
+        error: response?.error
+      }
+    });
+    
+    console.log('[NetCaptor Background] ✅ DOM响应已发送给Wails');
+  } catch (error) {
+    console.error('[NetCaptor Background] ❌ 获取页面DOM失败:', error);
+    sendToWailsApp({
+      type: 'get_page_dom',
       data: {
         success: false,
         error: error.message

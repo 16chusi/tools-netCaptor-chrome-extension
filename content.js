@@ -449,20 +449,98 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
       break;
       
     case 'get_page_dom':
-      console.log('[NetCaptor] 获取页面DOM');
+      console.log('[NetCaptor] 🔍 开始获取页面DOM...');
       try {
-        const html = document.documentElement.outerHTML;
         const url = window.location.href;
         const title = document.title;
+        let content = '';
+        let contentSize = 0;
+        
+        // 根据请求的内容类型获取不同的内容
+        const contentType = message.contentType || 'text';
+        
+        switch (contentType) {
+          case 'text':
+            // 只获取纯文本内容
+            content = document.body.innerText || document.body.textContent || '';
+            break;
+            
+          case 'html':
+            // 获取body的HTML，但移除script和style标签
+            const bodyClone = document.body.cloneNode(true);
+            // 移除script标签
+            bodyClone.querySelectorAll('script').forEach(el => el.remove());
+            // 移除style标签
+            bodyClone.querySelectorAll('style').forEach(el => el.remove());
+            content = bodyClone.innerHTML;
+            break;
+            
+          case 'table':
+            // 专门提取表格数据
+            const tables = document.querySelectorAll('table');
+            const tableData = Array.from(tables).map(table => {
+              const rows = Array.from(table.querySelectorAll('tr'));
+              return rows.map(row => {
+                const cells = Array.from(row.querySelectorAll('td, th'));
+                return cells.map(cell => cell.innerText.trim());
+              });
+            });
+            content = JSON.stringify(tableData);
+            break;
+            
+          case 'image':
+            // 获取图片信息
+            const images = document.querySelectorAll('img');
+            const imageData = Array.from(images).map(img => ({
+              src: img.src,
+              alt: img.alt || '',
+              title: img.title || '',
+              width: img.width,
+              height: img.height
+            }));
+            content = JSON.stringify(imageData);
+            break;
+            
+          case 'mixed':
+            // 混合内容：文本 + 表格 + 图片信息
+            const textContent = document.body.innerText || '';
+            const mixedData = {
+              text: textContent.substring(0, 10000), // 限制文本长度
+              tables: Array.from(document.querySelectorAll('table')).slice(0, 5).map(table => {
+                const rows = Array.from(table.querySelectorAll('tr')).slice(0, 10);
+                return rows.map(row => {
+                  const cells = Array.from(row.querySelectorAll('td, th'));
+                  return cells.map(cell => cell.innerText.trim());
+                });
+              }),
+              images: Array.from(document.querySelectorAll('img')).slice(0, 10).map(img => ({
+                src: img.src,
+                alt: img.alt || ''
+              }))
+            };
+            content = JSON.stringify(mixedData);
+            break;
+            
+          default:
+            content = document.documentElement.outerHTML;
+        }
+        
+        contentSize = content.length;
+        console.log(`[NetCaptor] ✅ ${contentType}内容获取成功，长度:`, contentSize, '字符');
+        console.log('[NetCaptor] 📤 发送响应...');
         
         sendResponse({ 
           success: true, 
-          html: html,
+          html: content,
+          contentType: contentType,
+          contentSize: contentSize,
           url: url,
           title: title
         });
+        
+        console.log('[NetCaptor] ✅ 响应已发送');
       } catch (error) {
-        console.error('[NetCaptor] 获取DOM失败:', error);
+        console.error('[NetCaptor] ❌ 获取DOM失败:', error);
         sendResponse({ 
           success: false, 
           error: error.message 
