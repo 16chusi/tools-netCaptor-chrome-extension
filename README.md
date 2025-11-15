@@ -117,6 +117,19 @@ NetCaptor 主程序 ↔ WebSocket ↔ background.js ↔ content.js ↔ 页面 DO
 
 ## 故障排除
 
+### 网站显示移动版本
+
+**问题**: 启用扩展后，所有网站都显示移动版本（手机站点）
+
+**原因**: Chrome debugger API 的设备模拟设置可能被意外保留
+
+**解决方案**:
+1. 重新加载扩展（在 `chrome://extensions/` 中点击刷新按钮）
+2. 扩展会自动清理所有标签页的设备模拟设置
+3. 导航时会强制使用桌面 User-Agent
+
+**详细说明**: 参见 [BUGFIX_USER_AGENT.md](../BUGFIX_USER_AGENT.md)
+
 ### 连接问题
 1. 确认 NetCaptor 主程序已启动
 2. 检查 WebSocket 端口是否正确

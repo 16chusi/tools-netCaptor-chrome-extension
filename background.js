@@ -4,26 +4,10 @@ let isConnected = false;
 let wsPort = null;
 let interceptRules = new Map(); // 存储拦截规则: ruleId -> {urlPattern, action, ...}
 let nextRuleId = 1;
-let deviceMode = 'desktop'; // 'desktop' or 'mobile'
 let currentDebuggerTabId = null;
+let reconnectTimer = null;
 
-// 设备配置
-const DEVICE_CONFIGS = {
-  desktop: {
-    userAgent: 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36',
-    width: 1920,
-    height: 1080,
-    deviceScaleFactor: 1,
-    mobile: false
-  },
-  mobile: {
-    userAgent: 'Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Mobile/15E148 Safari/604.1',
-    width: 375,
-    height: 812,
-    deviceScaleFactor: 3,
-    mobile: true
-  }
-};
+
 
 async function connectToWailsApp(port) {
   // 关闭旧连接
@@ -75,6 +59,19 @@ async function connectToWailsApp(port) {
       wsConnection.onclose = () => {
         console.log('[NetCaptor] 断开连接');
         isConnected = false;
+        
+        // 启动自动重连（20秒后）
+        if (!reconnectTimer) {
+          console.log('[NetCaptor] 将在20秒后自动重连...');
+          reconnectTimer = setTimeout(async () => {
+            reconnectTimer = null;
+            console.log('[NetCaptor] 尝试自动重连...');
+            const port = await discoverWSPort();
+            if (port) {
+              connectToWailsApp(port);
+            }
+          }, 20000);
+        }
       };
     } catch (error) {
       console.error('[NetCaptor] 连接失败:', error);
@@ -143,24 +140,48 @@ async function executeAction(data, action) {
 
 async function executeNavigate(data) {
   try {
-    console.log('[NetCaptor] 执行导航:', data.url, '打开方式:', data.openMode, '设备模式:', deviceMode);
+    // 检查是否为 chrome:// URL
+    if (data.url.startsWith('chrome://') || data.url.startsWith('chrome-extension://')) {
+      throw new Error('Cannot access a chrome:// URL');
+    }
+    
+    console.log('[NetCaptor] ========== 开始执行导航 ==========');
+    console.log('[NetCaptor] URL:', data.url);
+    console.log('[NetCaptor] 打开方式:', data.openMode);
     
     const openMode = data.openMode || 'current';
     let tab;
     
     if (openMode === 'new') {
+      // 新窗口：先创建空白页，设置User-Agent后再导航
+      console.log('[NetCaptor] 模式：新窗口');
       tab = await chrome.tabs.create({ url: 'about:blank', active: true });
+      console.log('[NetCaptor] 新标签页已创建，tabId:', tab.id);
     } else {
+      // 当前窗口
+      console.log('[NetCaptor] 模式：当前窗口');
       const [currentTab] = await chrome.tabs.query({ active: true, currentWindow: true });
-      if (currentTab) {
+      if (currentTab && !currentTab.url.startsWith('chrome://') && !currentTab.url.startsWith('chrome-extension://')) {
         tab = currentTab;
+        console.log('[NetCaptor] 使用当前标签页，tabId:', tab.id);
       } else {
+        console.log('[NetCaptor] 当前标签页不可用，创建新标签页');
         tab = await chrome.tabs.create({ url: 'about:blank', active: true });
+        console.log('[NetCaptor] 新标签页已创建，tabId:', tab.id);
       }
     }
     
-    // 应用设备模拟
-    await applyDeviceEmulation(tab.id);
+    // 强制设置桌面User-Agent
+    try {
+      await chrome.debugger.attach({ tabId: tab.id }, '1.3');
+      await chrome.debugger.sendCommand({ tabId: tab.id }, 'Emulation.clearDeviceMetricsOverride');
+      await chrome.debugger.sendCommand({ tabId: tab.id }, 'Emulation.setUserAgentOverride', {
+        userAgent: 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36'
+      });
+      console.log('[NetCaptor] ✅ 已设置桌面User-Agent');
+    } catch (e) {
+      console.error('[NetCaptor] ❌ 设置User-Agent失败:', e.message);
+    }
     
     // 导航到目标URL
     await chrome.tabs.update(tab.id, { url: data.url });
@@ -172,6 +193,11 @@ async function executeNavigate(data) {
       if (tabId === tab.id && info.status === 'complete' && !responded) {
         chrome.tabs.onUpdated.removeListener(listener);
         console.log('[NetCaptor] 导航完成，等待 content script 加载...');
+        
+        // 分离debugger
+        chrome.debugger.detach({ tabId: tab.id }).catch(e => {
+          console.log('[NetCaptor] debugger已分离或未连接');
+        });
         
         // 等待一下确保 content script 已加载
         setTimeout(() => {
@@ -285,40 +311,7 @@ async function executeExtractData(data) {
   });
 }
 
-// 应用设备模拟
-async function applyDeviceEmulation(tabId) {
-  const config = DEVICE_CONFIGS[deviceMode];
-  
-  try {
-    // 如果之前有调试会话，先分离
-    if (currentDebuggerTabId && currentDebuggerTabId !== tabId) {
-      try {
-        await chrome.debugger.detach({ tabId: currentDebuggerTabId });
-      } catch (e) {}
-    }
-    
-    // 附加调试器
-    await chrome.debugger.attach({ tabId }, '1.3');
-    currentDebuggerTabId = tabId;
-    
-    // 设置设备模拟
-    await chrome.debugger.sendCommand({ tabId }, 'Emulation.setDeviceMetricsOverride', {
-      width: config.width,
-      height: config.height,
-      deviceScaleFactor: config.deviceScaleFactor,
-      mobile: config.mobile
-    });
-    
-    // 设置 User-Agent
-    await chrome.debugger.sendCommand({ tabId }, 'Network.setUserAgentOverride', {
-      userAgent: config.userAgent
-    });
-    
-    console.log('[NetCaptor] 设备模拟已应用:', deviceMode, config);
-  } catch (err) {
-    console.error('[NetCaptor] 应用设备模拟失败:', err);
-  }
-}
+
 
 // 执行截图
 async function executeScreenshot(data) {
@@ -482,10 +475,6 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
         tabId: sender.tab.id
       }
     });
-  } else if (message.type === 'set_device_mode') {
-    deviceMode = message.mode;
-    sendResponse({ success: true });
-    return true;
   } else if (message.type === 'connect') {
     connectToWailsApp(message.port)
       .then(() => {
@@ -496,10 +485,14 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
       });
     return true;
   } else if (message.type === 'disconnect') {
+    // 清除自动重连定时器
+    if (reconnectTimer) {
+      clearTimeout(reconnectTimer);
+      reconnectTimer = null;
+    }
+    // 关闭WebSocket连接
     if (wsConnection) {
-      try {
-        wsConnection.close();
-      } catch (e) {}
+      wsConnection.close();
       wsConnection = null;
     }
     isConnected = false;
@@ -514,13 +507,39 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
 });
 
 chrome.runtime.onInstalled.addListener(async () => {
-  console.log('[NetCaptor] 插件已安装');
-  const stored = await chrome.storage.local.get(['wsPort', 'deviceMode']);
-  if (stored.wsPort) {
-    connectToWailsApp(stored.wsPort);
+  console.log('[NetCaptor] 插件已安装/更新');
+  
+  // 清理所有标签页的设备模拟
+  try {
+    const tabs = await chrome.tabs.query({});
+    for (const tab of tabs) {
+      if (!tab.url.startsWith('chrome://') && !tab.url.startsWith('chrome-extension://')) {
+        try {
+          await chrome.debugger.detach({ tabId: tab.id });
+        } catch (e) {
+          // 忽略未连接的错误
+        }
+      }
+    }
+    console.log('[NetCaptor] 已清理所有标签页的debugger连接');
+  } catch (e) {
+    console.log('[NetCaptor] 清理debugger失败:', e.message);
   }
-  if (stored.deviceMode) {
-    deviceMode = stored.deviceMode;
+  
+  // 优先尝试自动发现端口
+  let port = await discoverWSPort();
+  console.log('[NetCaptor] onInstalled - 自动发现端口:', port);
+  
+  // 如果自动发现失败，使用存储的端口
+  if (!port) {
+    const stored = await chrome.storage.local.get(['wsPort']);
+    port = stored.wsPort;
+    console.log('[NetCaptor] onInstalled - 使用存储的端口:', port);
+  }
+  
+  if (port) {
+    console.log('[NetCaptor] onInstalled - 尝试连接到端口:', port);
+    connectToWailsApp(port);
   }
 });
 
@@ -676,13 +695,58 @@ async function executeRemoveIntercept(data) {
   }
 }
 
+// 从API获取WS端口
+async function discoverWSPort() {
+  try {
+    // 获取配置的代理端口，默认8080
+    const stored = await chrome.storage.local.get(['proxyPort']);
+    const proxyPort = stored.proxyPort || 8080;
+    
+    const response = await fetch(`http://localhost:${proxyPort}/api/ws-port`);
+    if (response.ok) {
+      const data = await response.json();
+      console.log('[NetCaptor] 自动发现WS端口:', data.wsPort);
+      return data.wsPort;
+    }
+  } catch (error) {
+    console.log('[NetCaptor] 无法自动发现WS端口:', error.message);
+  }
+  return null;
+}
+
 // 启动时尝试连接
 (async () => {
-  const stored = await chrome.storage.local.get(['wsPort', 'deviceMode']);
-  if (stored.wsPort) {
-    connectToWailsApp(stored.wsPort);
+  console.log('[NetCaptor] 扩展启动，开始自动连接流程...');
+  
+  // 清除所有动态规则（可能包含User-Agent修改规则）
+  try {
+    const rules = await chrome.declarativeNetRequest.getDynamicRules();
+    const ruleIds = rules.map(rule => rule.id);
+    if (ruleIds.length > 0) {
+      await chrome.declarativeNetRequest.updateDynamicRules({
+        removeRuleIds: ruleIds
+      });
+      console.log('[NetCaptor] 已清除', ruleIds.length, '条动态规则');
+    }
+  } catch (e) {
+    console.log('[NetCaptor] 清除动态规则失败:', e.message);
   }
-  if (stored.deviceMode) {
-    deviceMode = stored.deviceMode;
+  
+  // 优先尝试自动发现端口
+  let port = await discoverWSPort();
+  console.log('[NetCaptor] 自动发现结果:', port);
+  
+  // 如果自动发现失败，使用存储的端口
+  if (!port) {
+    const stored = await chrome.storage.local.get(['wsPort']);
+    port = stored.wsPort;
+    console.log('[NetCaptor] 使用存储的端口:', port);
+  }
+  
+  if (port) {
+    console.log('[NetCaptor] 尝试连接到端口:', port);
+    connectToWailsApp(port);
+  } else {
+    console.log('[NetCaptor] 未找到WS端口，等待手动连接');
   }
 })();
