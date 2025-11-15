@@ -119,18 +119,22 @@ document.addEventListener('click', async (e) => {
   const xpath = generateXPath(element);
   const text = element.innerText || element.textContent || element.value || '';
   
-  const selectorInfo = `CSS: ${cssSelector}\n\nXPath: ${xpath}`;
-  
-  // 复制到剪贴板
-  try {
-    await navigator.clipboard.writeText(selectorInfo);
-    console.log('[NetCaptor] 选择器已复制到剪贴板');
+  // 获取用户选择的选择器类型
+  chrome.storage.local.get(['selectorType'], async (result) => {
+    const selectorType = result.selectorType || 'css';
+    const selectorToCopy = selectorType === 'xpath' ? xpath : cssSelector;
     
-    // 显示提示
-    showToast('选择器已复制到剪贴板');
-  } catch (err) {
-    console.error('[NetCaptor] 复制失败:', err);
-  }
+    // 复制到剪贴板
+    try {
+      await navigator.clipboard.writeText(selectorToCopy);
+      console.log(`[NetCaptor] ${selectorType.toUpperCase()} 选择器已复制到剪贴板:`, selectorToCopy);
+      
+      // 显示提示
+      showToast(`${selectorType === 'xpath' ? 'XPath' : 'CSS'} 选择器已复制`);
+    } catch (err) {
+      console.error('[NetCaptor] 复制失败:', err);
+    }
+  });
   
   chrome.runtime.sendMessage({
     type: 'element_clicked',

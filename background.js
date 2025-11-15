@@ -148,8 +148,10 @@ async function executeNavigate(data) {
     console.log('[NetCaptor] ========== 开始执行导航 ==========');
     console.log('[NetCaptor] URL:', data.url);
     console.log('[NetCaptor] 打开方式:', data.openMode);
+    console.log('[NetCaptor] 设备模式:', data.deviceMode || 'desktop');
     
     const openMode = data.openMode || 'current';
+    const deviceMode = data.deviceMode || 'desktop';
     let tab;
     
     if (openMode === 'new') {
@@ -171,14 +173,40 @@ async function executeNavigate(data) {
       }
     }
     
-    // 强制设置桌面User-Agent
+    // 根据设备模式设置User-Agent
+    const userAgents = {
+      desktop: 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
+      mobile: 'Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Mobile/15E148 Safari/604.1',
+      tablet: 'Mozilla/5.0 (iPad; CPU OS 17_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Mobile/15E148 Safari/604.1'
+    };
+    
+    const userAgent = userAgents[deviceMode] || userAgents.desktop;
+    
     try {
       await chrome.debugger.attach({ tabId: tab.id }, '1.3');
       await chrome.debugger.sendCommand({ tabId: tab.id }, 'Emulation.clearDeviceMetricsOverride');
+      
+      // 如果是移动或平板模式，设置设备尺寸
+      if (deviceMode === 'mobile') {
+        await chrome.debugger.sendCommand({ tabId: tab.id }, 'Emulation.setDeviceMetricsOverride', {
+          width: 375,
+          height: 812,
+          deviceScaleFactor: 3,
+          mobile: true
+        });
+      } else if (deviceMode === 'tablet') {
+        await chrome.debugger.sendCommand({ tabId: tab.id }, 'Emulation.setDeviceMetricsOverride', {
+          width: 768,
+          height: 1024,
+          deviceScaleFactor: 2,
+          mobile: true
+        });
+      }
+      
       await chrome.debugger.sendCommand({ tabId: tab.id }, 'Emulation.setUserAgentOverride', {
-        userAgent: 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36'
+        userAgent: userAgent
       });
-      console.log('[NetCaptor] ✅ 已设置桌面User-Agent');
+      console.log('[NetCaptor] ✅ 已设置', deviceMode, 'User-Agent');
     } catch (e) {
       console.error('[NetCaptor] ❌ 设置User-Agent失败:', e.message);
     }

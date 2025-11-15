@@ -128,7 +128,7 @@ NetCaptor 主程序 ↔ WebSocket ↔ background.js ↔ content.js ↔ 页面 DO
 2. 扩展会自动清理所有标签页的设备模拟设置
 3. 导航时会强制使用桌面 User-Agent
 
-**详细说明**: 参见 [BUGFIX_USER_AGENT.md](../BUGFIX_USER_AGENT.md)
+**详细说明**: 参见 [BUGFIX_USER_AGENT.md](../docs/bugfixes/BUGFIX_USER_AGENT.md)
 
 ### 连接问题
 1. 确认 NetCaptor 主程序已启动
